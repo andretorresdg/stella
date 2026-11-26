@@ -2187,6 +2187,35 @@ describe("buildTemplatePlan, what a paragraph states for itself", () => {
       kind: "closingKeptTogether",
       blocks: 3,
     });
+    // A table in front of the closing parts it from the text before: that
+    // paragraph is not kept with the table.
+    const fees = inColumns(2, ["Item", "Fee"]);
+    const tabled = {
+      ...manifest,
+      blocks: [
+        ...manifest.blocks.slice(0, 4),
+        ...fees.blocks.map((block) => ({ ...block, id: `fee-${block.id}` })),
+        ...manifest.blocks.slice(4),
+      ].map((block) =>
+        block.cells === undefined
+          ? block
+          : {
+              ...block,
+              cells: block.cells.map((cell) => ({
+                ...cell,
+                blockIds: cell.blockIds.map((id) => `fee-${id}`),
+              })),
+            },
+      ),
+    };
+    expect(
+      sourceItems(build(tabled).plan)
+        .filter(({ keepNext }) => keepNext === true)
+        .map(({ blockId }) => blockId),
+    ).toEqual([
+      blockIdOf(manifest, "Yours faithfully"),
+      blockIdOf(manifest, "Jane Example"),
+    ]);
     // A closing line with text of the letter under it closes nothing.
     const quoted = manifestOf([
       ...letter.slice(0, 5),
@@ -2725,6 +2754,36 @@ describe("buildTemplatePlan, a heading's title over two paragraphs", () => {
     expect(itemOf(plan, manifest, "Die Vergütung")?.styleId).not.toBe(
       head?.styleId,
     );
+  });
+});
+
+describe("buildTemplatePlan, a typed article behind the document's numbered ones", () => {
+  test("a mention in front of the numbered articles does not take a later typed article with it", () => {
+    const article = (label: string, text: string) => ({
+      ...numbered(label, text, 1),
+      styleName: "heading 1",
+      outlineLevel: 0,
+    });
+    const manifest = manifestOf([
+      "AGREEMENT",
+      // A summary names the second article.
+      { text: "Article 2 Term", styleName: "heading 5", outlineLevel: 4 },
+      "The term is summarised here.",
+      article("1.", "Definitions"),
+      numbered("1.1", "In this agreement the following terms apply.", 1),
+      article("2.", "Term"),
+      numbered("2.1", "The agreement runs for one year.", 1),
+      // The third article is typed, and is the document's own.
+      { text: "Article 3 Notices", styleName: "heading 1", outlineLevel: 0 },
+      "Notices are given in writing.",
+    ]);
+    const index = buildLabelIndex(manifest);
+    expect(
+      index.entryByBlockId.get(blockIdOf(manifest, "Article 3 Notices")),
+    ).toMatchObject({ level: "article", origin: "manual" });
+    expect(
+      index.entryByBlockId.has(blockIdOf(manifest, "Article 2 Term")),
+    ).toBe(false);
   });
 });
 

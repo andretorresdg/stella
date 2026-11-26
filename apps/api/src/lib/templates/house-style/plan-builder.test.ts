@@ -293,6 +293,40 @@ describe("buildTemplatePlan, a letter on a template with a letterhead", () => {
     });
   });
 
+  test("a head with a tracked paragraph mark the output keeps stays in the body", () => {
+    const letter = manifestOf([
+      "Alfa Dodávky s.r.o.",
+      "Dlouhá 12",
+      "110 00 Praha 1",
+      "V Brně dne 6. 1. 2026",
+      "Vážená paní,",
+      "obracíme se na Vás ve věci neuhrazené faktury.",
+    ]);
+    const street = letter.blocks[1];
+    if (street !== undefined) {
+      street.revisions = [
+        {
+          kind: "insertion",
+          start: street.text.length,
+          end: street.text.length,
+          author: "First Author",
+          date: "2026-01-05T10:00:00Z",
+          paragraphMark: true,
+        },
+      ];
+    }
+    const { plan, note } = build(letter, "keepSource", { profile: letterhead });
+    expect(slotsOf(plan)).toEqual([]);
+    expect(sourceItems(plan).map(({ blockId }) => blockId)).toEqual(
+      letter.blocks.map(({ id }) => id),
+    );
+    expect(note.items).toContainEqual({
+      kind: "letterheadFilled",
+      filled: [],
+      left: ["addressee", "date", "reference"],
+    });
+  });
+
   test("more lines than sample lines end up in the last one; a document that is no letter leaves every cell", () => {
     const long = manifestOf([
       "Beta Holdings Ltd",

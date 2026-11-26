@@ -2272,12 +2272,28 @@ type HeaderFill = {
  * states nothing for keeps the template's sample and is named in the note.
  * Null when the template keeps no letterhead or the document is no letter.
  */
-const fillHeader = ({ profile, topLevel }: Context): HeaderFill | null => {
+const fillHeader = ({
+  profile,
+  topLevel,
+  blockById,
+}: Context): HeaderFill | null => {
   const { header } = profile;
   if (header === undefined) {
     return null;
   }
-  const head = readLetterHead(topLevel);
+  const read = readLetterHead(topLevel);
+  // A line whose paragraph mark is a tracked change the output keeps is a
+  // paragraph of its own and fills no cell. A head that holds one stays in
+  // the body whole, and every cell is left as the template has it.
+  const marked = (blockId: string | null): boolean =>
+    blockId !== null &&
+    blockById
+      .get(blockId)
+      ?.revisions?.some(({ paragraphMark }) => paragraphMark === true) === true;
+  const head =
+    read !== null && [...read.addressee, read.date, read.reference].some(marked)
+      ? null
+      : read;
   const fill: HeaderFill = { slots: [], emptied: [], filled: [], left: [] };
   const cells = header.addressee;
   const lines = head?.addressee ?? [];

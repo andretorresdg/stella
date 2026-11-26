@@ -132,7 +132,10 @@ type UnlinkedReason =
   | "sameParagraph"
   /** The span cannot carry a field: it lies in a stripped label or in a
    *  block the plan does not place, or the engine refused it. */
-  | "notPlaceable";
+  | "notPlaceable"
+  /** A tracked change the output keeps lies in the citation or touches
+   *  it: a field would replace the change with its own text. */
+  | "trackedChange";
 
 export type FormattingNoteItem =
   | {
@@ -171,6 +174,14 @@ export type FormattingNoteItem =
       view: TrackedChangesView;
       stated: boolean;
     } & TrackedChanges)
+  /** The source tracked changes and the output keeps them as the changes
+   *  they are, by their authors and dates. Change tracking is switched off
+   *  in the output, so the new formatting is no change of anybody's. The
+   *  counts are what the source tracks; formatting changes it recorded are
+   *  not carried. `notCarried` counts the changes in paragraphs the output
+   *  does not have: blank lines and the lines of the source's own table of
+   *  contents. */
+  | ({ kind: "trackedChangesKept"; notCarried: number } & TrackedChanges)
   /** `blocks` paragraphs numbered like articles are running text: they
    *  keep their numbers and are set as clauses, not as headings. */
   | { kind: "articlesSetAsText"; blocks: number }
@@ -607,11 +618,9 @@ const placementOf = (
       ? mark
       : block.text.slice(lead, lead + entry.shape.length);
   placement.sourceLabel = sourceLabel;
-  if (
-    entry.origin === "manual" &&
-    !isStrippableLabel(sourceLabel, block.text)
-  ) {
-    placement.keptReason = "notStrippable";
+  const typedKept = typedLabelKept(block, entry, sourceLabel);
+  if (typedKept !== null) {
+    placement.keptReason = typedKept;
     return placement;
   }
   placement.pattern = patternOf(entry, sourceLabel, outline);
@@ -1645,6 +1654,8 @@ const placeParagraphs = (context: Context): Placed => {
       lastPlaced === head &&
       !placed.titleOf.has(head) &&
       !exclusions.merges.has(head) &&
+      // A paragraph mark somebody inserted stays the mark of its paragraph.
+      !endsInInsertedMark(headBlock) &&
       // Any other title that starts a page is a line of its own: joined to
       // its heading it would stay on the page before. So is one behind the
       // end of a section that stays a section: it belongs to the next.
@@ -1714,6 +1725,98 @@ const asTextOf = (
   numbering === null && shownLabelOf(block) !== null
     ? { labelAsText: true }
     : {};
+
+/**
+ * What a plan does with its source's tracked changes: a manifest read in one
+ * view gives a plan for that view; one read with the changes kept, a plan
+ * that keeps them.
+ */
+const trackedChoiceOf = ({
+  trackedChangesResolved,
+  trackedChangesKept,
+}: DocxBlockManifest): Pick<TemplatePlan, "trackedChanges"> => {
+  if (trackedChangesKept !== undefined) {
+    return { trackedChanges: "keep" };
+  }
+  return trackedChangesResolved === undefined
+    ? {}
+    : { trackedChanges: trackedChangesResolved.view };
+};
+
+/** Opens the note with what became of the source's tracked changes. */
+const noteTrackedChanges = (
+  { items, blockById }: Context,
+  { omitted }: Placed,
+  { trackedChangesResolved, trackedChangesKept }: DocxBlockManifest,
+  stated: boolean,
+): void => {
+  if (trackedChangesResolved !== undefined) {
+    items.unshift({
+      kind: "trackedChangesResolved",
+      stated,
+      ...trackedChangesResolved,
+    });
+  }
+  if (trackedChangesKept !== undefined) {
+    let notCarried = 0;
+    for (const blockId of omitted.keys()) {
+      notCarried += blockById.get(blockId)?.revisions?.length ?? 0;
+    }
+    items.unshift({
+      kind: "trackedChangesKept",
+      notCarried,
+      ...trackedChangesKept,
+    });
+  }
+};
+
+/**
+ * Why a typed label stays text whatever list the template has: the engine
+ * strips only what it recognises as a label, and a label somebody changed is
+ * kept with its change (stripped, the change would go with it). Null when
+ * the label can be stripped.
+ */
+const typedLabelKept = (
+  block: DocxBlock,
+  entry: LabelEntry,
+  sourceLabel: string,
+): LabelKeptReason | null => {
+  if (entry.origin !== "manual") {
+    return null;
+  }
+  if (!isStrippableLabel(sourceLabel, block.text)) {
+    return "notStrippable";
+  }
+  const lead = block.text.length - block.text.trimStart().length;
+  return changeStartsBefore(
+    block,
+    Math.max(entry.manualLength, lead + entry.shape.length),
+  )
+    ? "trackedChange"
+    : null;
+};
+
+/** Whether a kept tracked change of `block` begins in its first `length`
+ *  characters: in a label that long. */
+const changeStartsBefore = (block: DocxBlock, length: number): boolean =>
+  block.revisions?.some(({ start }) => start < length) === true;
+
+/** Whether a kept tracked change of `block` lies in `start` to `end` or
+ *  touches it. A deletion is one offset, so it touches what it borders. */
+const touchesChange = (
+  block: DocxBlock | undefined,
+  start: number,
+  end: number,
+): boolean =>
+  block?.revisions?.some(
+    (revision) => revision.start <= end && revision.end >= start,
+  ) === true;
+
+/** Whether the paragraph's own mark is one somebody inserted. */
+const endsInInsertedMark = (block: DocxBlock | undefined): boolean =>
+  block?.revisions?.some(
+    ({ kind, paragraphMark }) => kind === "insertion" && paragraphMark === true,
+  ) === true;
 
 const stripOf = ({
   numbered,
@@ -2414,6 +2517,7 @@ const markReferences = ({
       !isPlaced(blockId) ||
       exclusions.marks.has(blockId) ||
       start < strippedLength(blockId) ||
+      touchesChange(blockById.get(blockId), start, end) ||
       taken?.some((span) => start < span.end && end > span.start) === true
     ) {
       return false;
@@ -2510,6 +2614,9 @@ const markReferences = ({
     }
     const { instruction, expectedText } = field;
     const from = field.start ?? start;
+    if (touchesChange(blockById.get(reference.blockId), from, end)) {
+      return "trackedChange";
+    }
     return claim(reference.blockId, from, end)
       ? {
           blockId: reference.blockId,
@@ -2914,13 +3021,7 @@ export const buildTemplatePlan = ({
     labelRequests(context, body),
   );
   noteReadings(context, placed, references, suspicions);
-  if (manifest.trackedChangesResolved !== undefined) {
-    context.items.unshift({
-      kind: "trackedChangesResolved",
-      stated: trackedChangesStated,
-      ...manifest.trackedChangesResolved,
-    });
-  }
+  noteTrackedChanges(context, placed, manifest, trackedChangesStated);
 
   const health = profile.health ?? NO_HEALTH;
   const drawn = {
@@ -2959,10 +3060,7 @@ export const buildTemplatePlan = ({
     version: 1,
     sourceSha256: manifest.sha256,
     templateSha256: profile.templateSha256,
-    // A manifest read in one view of tracked changes gives a plan for it.
-    ...(manifest.trackedChangesResolved === undefined
-      ? {}
-      : { trackedChanges: manifest.trackedChangesResolved.view }),
+    ...trackedChoiceOf(manifest),
     body,
     omit: [...placed.omitted].map(([blockId, reason]) => ({ blockId, reason })),
     ...emptiedOf(context),

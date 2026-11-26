@@ -32,7 +32,7 @@ import type {
   TemplatePlan,
   TemplatePlanEngine,
   TemplatePlanReport,
-  TrackedChangesView,
+  TrackedChangesChoice,
 } from "@/api/lib/templates/house-style/folio-contract";
 import { buildLabelIndex } from "@/api/lib/templates/house-style/label-index";
 import { buildTemplatePlan } from "@/api/lib/templates/house-style/plan-builder";
@@ -125,9 +125,11 @@ type FormatOptions = {
   profile?: TemplateProfile;
   mode: NumberingMode;
   resolveAmbiguities: AmbiguityResolver;
-  /** The view of a document with tracked changes to format. Left out,
-   *  every change is accepted and the note says so. */
-  trackedChanges?: TrackedChangesView;
+  /** What to do with a document's tracked changes: format one view of it,
+   *  or keep the changes as changes in the output (`keep`), refused by
+   *  name when the document tracks something the output cannot carry. Left
+   *  out, every change is accepted and the note says so. */
+  trackedChanges?: TrackedChangesChoice;
   /** The languages of the document and of the template, when known: a
    *  template in another language is used as the closest one, and the note
    *  says so. */
@@ -137,7 +139,8 @@ type FormatOptions = {
 export type Formatted = {
   docx: Uint8Array;
   /** The source as it was formatted: the chosen view of a document with
-   *  tracked changes. The note's block ids are ids of its blocks. */
+   *  tracked changes, the accepted one when the changes are kept. The
+   *  note's block ids are ids of its blocks. */
   manifest: DocxBlockManifest;
   plan: TemplatePlan;
   profile: TemplateProfile;
@@ -293,14 +296,14 @@ const leftOf = ({
 
 /**
  * The manifest a document is formatted from. One that tracks changes is
- * read again in the view the caller names; when nobody chooses, every
- * change is accepted.
+ * read again as the caller asks: in one view, or with the changes kept.
+ * When nobody chooses, every change is accepted.
  */
 const readView = async (
   engine: TemplatePlanEngine,
   source: Uint8Array,
   asRead: DocxBlockManifest,
-  view: TrackedChangesView | undefined,
+  view: TrackedChangesChoice | undefined,
 ): Promise<Result<DocxBlockManifest, TemplateEngineError>> =>
   asRead.trackedChanges > 0
     ? await engine.analyze(source, { trackedChanges: view ?? "accept" })

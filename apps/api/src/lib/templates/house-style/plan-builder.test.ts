@@ -2270,6 +2270,141 @@ describe("buildTemplatePlan, a template in another language than the document", 
   });
 });
 
+describe("buildTemplatePlan, a source read with its tracked changes kept", () => {
+  const BY = { author: "First Author", date: "2026-01-05T10:00:00Z" };
+  const KEPT = {
+    insertions: 2,
+    deletions: 1,
+    moves: 0,
+    paragraphMarks: 1,
+    tableRows: 0,
+    formattingChanges: 0,
+    authors: [BY.author],
+    first: BY.date,
+    last: BY.date,
+  };
+  const citingText = "Viz čl. II odst. 2 písm. d) této smlouvy.";
+  const tracked = (): DocxBlockManifest => {
+    const manifest = czechContract(citingText);
+    const blockOf = (start: string) => {
+      const block = manifest.blocks.find(
+        ({ id }) => id === blockIdOf(manifest, start),
+      );
+      if (block === undefined) {
+        throw new Error(start);
+      }
+      return block;
+    };
+    // Somebody rewrote the article the citation names.
+    blockOf("Viz čl. II").revisions = [
+      {
+        kind: "insertion",
+        start: citingText.indexOf("II"),
+        end: citingText.indexOf("II") + 2,
+        ...BY,
+      },
+    ];
+    // A typed label with a deletion in it, and a heading whose paragraph
+    // mark is an inserted one.
+    blockOf("Článek III.").revisions = [
+      { kind: "deletion", start: 3, end: 3, ...BY },
+    ];
+    const first = blockOf("Článek I.");
+    first.revisions = [
+      {
+        kind: "insertion",
+        start: first.text.length,
+        end: first.text.length,
+        paragraphMark: true,
+        ...BY,
+      },
+    ];
+    return { ...manifest, trackedChangesKept: KEPT };
+  };
+
+  test("the plan keeps the changes and the note leads with what the source tracks", () => {
+    const { plan, note } = build(tracked());
+    expect(plan.trackedChanges).toBe("keep");
+    expect(note.items.at(0)).toEqual({
+      kind: "trackedChangesKept",
+      notCarried: 0,
+      ...KEPT,
+    });
+  });
+
+  test("a citation a change touches stays text; the ones beside it become fields", () => {
+    const manifest = tracked();
+    const { plan, note } = build(manifest);
+    const citing = blockIdOf(manifest, "Viz čl. II");
+    expect(
+      (plan.references ?? [])
+        .filter(({ blockId }) => blockId === citing)
+        .map(({ start, end }) => citingText.slice(start, end)),
+    ).toEqual(["2", "d)"]);
+    expect(note.items).toContainEqual(
+      expect.objectContaining({
+        kind: "referenceUnlinked",
+        blockId: citing,
+        reason: "trackedChange",
+      }),
+    );
+  });
+
+  test("a typed label with a change in it stays as it is written", () => {
+    const manifest = tracked();
+    const { plan, note } = build(manifest);
+    const changed = itemOf(plan, manifest, "Článek III.");
+    expect(changed).not.toHaveProperty("stripLabel");
+    expect(changed?.numbering ?? null).toBeNull();
+    expect(note.items).toContainEqual({
+      kind: "labelKeptAsText",
+      blockId: blockIdOf(manifest, "Článek III."),
+      reason: "trackedChange",
+    });
+    // Its neighbour without a change is numbered by the template's list.
+    expect(itemOf(plan, manifest, "Článek IV.")).toHaveProperty("stripLabel");
+  });
+
+  test("a heading that ends in an inserted paragraph mark is not joined to its title", () => {
+    const manifest = tracked();
+    const { plan } = build(manifest);
+    expect(itemOf(plan, manifest, "Článek I.")).not.toHaveProperty("mergeNext");
+    expect(itemOf(plan, manifest, "Úvodní ustanovení")).toBeDefined();
+    // Without the change the two are one paragraph.
+    const plain = czechContract(citingText);
+    expect(itemOf(build(plain).plan, plain, "Článek I.")).toHaveProperty(
+      "mergeNext",
+    );
+  });
+
+  test("a blank line somebody inserted is left out and counted; one that shows deleted text is placed", () => {
+    const manifest = manifestOf([
+      "SMLOUVA O DODÁVCE",
+      "",
+      "",
+      "Článek I.\nPředmět",
+      numbered("1.", "Dodavatel dodá zboží.", 10),
+    ]);
+    const [, inserted, deleted] = manifest.blocks;
+    if (inserted === undefined || deleted === undefined) {
+      throw new Error("fixture");
+    }
+    inserted.revisions = [
+      { kind: "insertion", start: 0, end: 0, paragraphMark: true, ...BY },
+    ];
+    deleted.revisions = [{ kind: "deletion", start: 0, end: 0, ...BY }];
+    const { plan, note } = build({ ...manifest, trackedChangesKept: KEPT });
+    expect(plan.omit).toEqual([{ blockId: inserted.id, reason: "empty" }]);
+    expect(sourceItems(plan).map(({ blockId }) => blockId)).toContain(
+      deleted.id,
+    );
+    expect(note.items.at(0)).toMatchObject({
+      kind: "trackedChangesKept",
+      notCarried: 1,
+    });
+  });
+});
+
 describe("buildTemplatePlan, the lines of the parties", () => {
   const manifest = manifestOf([
     "SMLOUVA",

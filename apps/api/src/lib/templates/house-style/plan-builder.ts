@@ -1940,9 +1940,48 @@ const settledContentsHolder = (
   return null;
 };
 
+/** The placements of a table's cell paragraphs that have a reading; one
+ *  without is placed with its table. */
+const cellPlacementsOf = (context: Context, table: DocxBlock): Placement[] =>
+  insideOf(table, context.blockById).flatMap((inner) => {
+    const role = inner.kind === "paragraph" ? roleOf(context, inner) : null;
+    return role === null ? [] : [placementOf(context, inner, role)];
+  });
+
+/**
+ * Whether a title paragraph joins the heading placed right in front of it,
+ * the heading it was read as the title of.
+ */
+const joinsItsHeading = (
+  context: Context,
+  { titleOf }: Placed,
+  {
+    title,
+    head,
+    startsPage,
+  }: { title: DocxBlock; head: string; startsPage: ReadonlySet<string> },
+): boolean => {
+  const headBlock = context.blockById.get(head);
+  // An article's heading takes the page start with it: the page starts
+  // in front of the heading, and the title joins it as on any page.
+  const movesWithHead =
+    headBlock !== undefined && roleOf(context, headBlock) === "articleHeading";
+  return (
+    !titleOf.has(head) &&
+    !context.exclusions.merges.has(head) &&
+    // A paragraph mark somebody inserted stays the mark of its paragraph.
+    !endsInInsertedMark(headBlock) &&
+    // Any other title that starts a page is a line of its own: joined to
+    // its heading it would stay on the page before. So is one behind the
+    // end of a section that stays a section: it belongs to the next.
+    (movesWithHead || !startsPage.has(title.id)) &&
+    !context.keptSections.ends.has(head)
+  );
+};
+
 /** A placement for every paragraph that gets one, in document order. */
 const placeParagraphs = (context: Context): Placed => {
-  const { topLevel, blockById, index, exclusions, proposalById } = context;
+  const { topLevel, index, proposalById } = context;
   const pageHolders = pageHoldersBeforeTables(context);
   const contentsHolder = pageHolderBeforeContents(context);
   // A blank paragraph that ends a section which stays one carries it.
@@ -1974,13 +2013,7 @@ const placeParagraphs = (context: Context): Placed => {
     if (block.kind === "table") {
       lastPlaced = null;
       lead = null;
-      for (const inner of insideOf(block, blockById)) {
-        const role = inner.kind === "paragraph" ? roleOf(context, inner) : null;
-        // A cell paragraph without a reading is placed with its table.
-        if (role !== null) {
-          placed.placements.push(placementOf(context, inner, role));
-        }
-      }
+      placed.placements.push(...cellPlacementsOf(context, block));
       continue;
     }
     if (index.contentsBlockIds.has(block.id)) {
@@ -1993,24 +2026,10 @@ const placeParagraphs = (context: Context): Placed => {
       continue;
     }
     const head = proposalById.get(block.id)?.mergedIntoBlockId ?? null;
-    const headBlock = head === null ? undefined : blockById.get(head);
-    // An article's heading takes the page start with it: the page starts
-    // in front of the heading, and the title joins it as on any page.
-    const movesWithHead =
-      headBlock !== undefined &&
-      roleOf(context, headBlock) === "articleHeading";
     if (
       head !== null &&
       lastPlaced === head &&
-      !placed.titleOf.has(head) &&
-      !exclusions.merges.has(head) &&
-      // A paragraph mark somebody inserted stays the mark of its paragraph.
-      !endsInInsertedMark(headBlock) &&
-      // Any other title that starts a page is a line of its own: joined to
-      // its heading it would stay on the page before. So is one behind the
-      // end of a section that stays a section: it belongs to the next.
-      (movesWithHead || !startsPage.has(block.id)) &&
-      !context.keptSections.ends.has(head)
+      joinsItsHeading(context, placed, { title: block, head, startsPage })
     ) {
       placed.mergedInto.set(block.id, head);
       placed.titleOf.set(head, block);

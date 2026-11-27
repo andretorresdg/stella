@@ -2198,7 +2198,7 @@ const buildBody = (context: Context, placed: Placed, breaks: boolean): Body => {
       region: "keepBefore",
       blockIds: keepBefore,
     });
-    for (const slot of context.headerFill?.slots ?? []) {
+    for (const slot of context.headerFill?.slots ?? NO_SLOTS) {
       body.push({ kind: "slot", ...slot });
     }
     if (context.headerFill !== null) {
@@ -2272,6 +2272,9 @@ const buildBody = (context: Context, placed: Placed, breaks: boolean): Body => {
 
 type HeaderField = "addressee" | "date" | "reference";
 
+const NO_SLOTS: HeaderFill["slots"] = [];
+const NO_LINES: readonly string[] = [];
+
 type HeaderFill = {
   slots: {
     templateBlockId: string;
@@ -2329,7 +2332,7 @@ const fillHeader = ({
     left: [],
   };
   const cells = header.addressee;
-  const lines = head?.addressee ?? [];
+  const lines = head?.addressee ?? NO_LINES;
   if (cells.length > 0 && lines.length > 0) {
     for (const [position, templateBlockId] of cells.entries()) {
       const last = position === cells.length - 1;
@@ -2376,8 +2379,8 @@ const fillHeaderFields = (
   { profile, topLevel, blockById }: Context,
   fill: HeaderFill | null,
 ): HeaderFill | null => {
-  const cells = profile.headerFields ?? [];
-  if (cells.length === 0) {
+  const cells = profile.headerFields;
+  if (cells === undefined || cells.length === 0) {
     return fill;
   }
   const lines = readHeadLines(topLevel).filter(({ blockId, lead }) => {
@@ -2409,12 +2412,17 @@ const fillHeaderFields = (
     });
     filled.push({ field, from: line.word, to: name });
   }
+  const letter: HeaderFill = fill ?? {
+    slots: [],
+    fields: null,
+    emptied: [],
+    filled: [],
+    left: [],
+  };
   return {
-    slots: [...(fill?.slots ?? []), ...slots],
+    ...letter,
+    slots: [...letter.slots, ...slots],
     fields: { filled, left },
-    emptied: fill?.emptied ?? [],
-    filled: fill?.filled ?? [],
-    left: fill?.left ?? [],
   };
 };
 

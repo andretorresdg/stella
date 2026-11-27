@@ -51,6 +51,11 @@ export const REFORMAT_NOTE_ITEM_KINDS = [
   /** The output is the text with every tracked change accepted or
    *  rejected (`reason`); `count` is how many changes that resolved. */
   "tracked_changes_resolved",
+  /** A cell of the letterhead the template keeps still shows the
+   *  template's sample text, because the document states nothing for it;
+   *  `reason` names the cell: `addressee`, `date` or `reference`. It has
+   *  to be filled in by hand. */
+  "letterhead_sample_left",
   /** A finding of the formatter this tool does not word yet; `reason`
    *  names it. */
   "other",

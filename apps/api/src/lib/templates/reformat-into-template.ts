@@ -366,10 +366,19 @@ const noteItemOf = (
 const noteItemsOf = (
   item: NoteSource,
   blocks: ReadonlyMap<string, DocxBlock>,
-): ReformatNoteItem[] =>
-  item.kind === "trackedChangesKept"
-    ? keptChangesItems(item)
-    : [noteItemOf(item, blocks)];
+): ReformatNoteItem[] => {
+  if (item.kind === "trackedChangesKept") {
+    return keptChangesItems(item);
+  }
+  // One item per cell of the letterhead that still shows the sample.
+  if (item.kind === "letterheadFilled") {
+    return item.left.map((cell): ReformatNoteItem => ({
+      kind: "letterhead_sample_left",
+      reason: cell,
+    }));
+  }
+  return [noteItemOf(item, blocks)];
+};
 
 /** The template findings this layer words; a newer one passes as `other`
  *  with its name, as note items do. */

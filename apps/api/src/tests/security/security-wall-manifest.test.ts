@@ -44,6 +44,7 @@ export const REQUIRED_SECURITY_SUITES = [
   "src/tests/security/auth-user-grants.test.ts",
   "src/tests/security/route-auth-invariants.test.ts",
   "src/tests/security/raw-route-census.test.ts",
+  "src/tests/security/presigned-download-contract.test.ts",
   "src/tests/security/sse-auth-invariants.test.ts",
   "src/tests/security/session-credential-census.test.ts",
   "src/tests/security/session-liveness-census.test.ts",

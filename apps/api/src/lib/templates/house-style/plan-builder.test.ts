@@ -2493,7 +2493,11 @@ describe("buildTemplatePlan, a source read with its tracked changes kept", () =>
 
   test("a citation a change touches stays text; the ones beside it become fields", () => {
     const manifest = tracked();
-    const { plan, note } = build(manifest);
+    // With the changes rejected the clauses carry the numbers they carry
+    // now.
+    const { plan, note } = build(manifest, "keepSource", {
+      rejectedView: czechContract(citingText),
+    });
     const citing = blockIdOf(manifest, "Viz čl. II");
     expect(
       (plan.references ?? [])
@@ -2507,6 +2511,64 @@ describe("buildTemplatePlan, a source read with its tracked changes kept", () =>
         reason: "trackedChange",
       }),
     );
+  });
+
+  test("a citation whose target has another number with the changes rejected stays text", () => {
+    // Somebody inserted the first clause of article II, in front of the
+    // clause the citation names: rejected, that clause is number 1.
+    const kept = czechContract(citingText);
+    const inserted = kept.blocks.find(({ text }) =>
+      text.startsWith("První ujednání, oddíl II."),
+    );
+    if (inserted === undefined) {
+      throw new Error("no clause to insert");
+    }
+    inserted.revisions = [
+      { kind: "insertion", start: 0, end: inserted.text.length, ...BY },
+    ];
+    const manifest = { ...kept, trackedChangesKept: KEPT };
+    const without = czechContract(citingText);
+    const rejectedView = {
+      ...without,
+      blocks: without.blocks
+        .filter(({ text }) => !text.startsWith("První ujednání, oddíl II."))
+        .map((block, position) => {
+          const renumbered = new Map([
+            ["Druhé ujednání, oddíl II:", "1."],
+            ["Třetí ujednání, oddíl II.", "2."],
+          ]).get(block.text);
+          // The other reading names its blocks by its own count.
+          return {
+            ...block,
+            id: `r${String(position)}`,
+            label: renumbered ?? block.label,
+          };
+        }),
+    };
+    const citing = blockIdOf(manifest, "Viz čl. II");
+    const { plan, note } = build(manifest, "keepSource", { rejectedView });
+    // The letter under it is letter d) either way and becomes a field.
+    expect(
+      (plan.references ?? [])
+        .filter(({ blockId }) => blockId === citing)
+        .map(({ start, end }) => citingText.slice(start, end)),
+    ).toEqual(["II", "d)"]);
+    expect(
+      note.items.filter(
+        (item) => item.kind === "referenceUnlinked" && item.blockId === citing,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        reason: "renumberedWhenRejected",
+        start: citingText.indexOf("2"),
+      }),
+    ]);
+    // Read without the other view, no target is known to keep its number.
+    expect(
+      (build(manifest).plan.references ?? []).filter(
+        ({ blockId }) => blockId === citing,
+      ),
+    ).toEqual([]);
   });
 
   test("a typed label with a change in it stays as it is written", () => {

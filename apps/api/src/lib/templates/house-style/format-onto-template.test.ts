@@ -369,7 +369,9 @@ describe("formatOntoTemplate", () => {
         trackedChanges: "keep",
       })
     ).unwrap();
-    expect(views).toEqual([undefined, "keep"]);
+    // Once more with the changes rejected: the plan holds the numbers of
+    // the two views against each other.
+    expect(views).toEqual([undefined, "keep", "reject"]);
     expect(kept.plan.trackedChanges).toBe("keep");
     expect(kept.note.items.at(0)).toEqual({
       kind: "trackedChangesKept",

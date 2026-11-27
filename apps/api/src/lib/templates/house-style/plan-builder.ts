@@ -87,6 +87,10 @@ import type {
   TemplateHealthFinding,
   TemplateProfile,
 } from "@/api/lib/templates/house-style/template-profile";
+import {
+  numberShown,
+  numbersWhenRejected,
+} from "@/api/lib/templates/house-style/tracked-views";
 
 /** The share of automatic labels that may go unread before a reference
  *  without a target stops being marked as one. */
@@ -137,7 +141,12 @@ type UnlinkedReason =
   | "notPlaceable"
   /** A tracked change the output keeps lies in the citation or touches
    *  it: a field would replace the change with its own text. */
-  | "trackedChange";
+  | "trackedChange"
+  /** The output keeps the tracked changes, and with them rejected the
+   *  target shows another number than now (a clause was inserted or
+   *  deleted in front of it) or is not there: a field would follow its
+   *  target and show a number the source does not print in that view. */
+  | "renumberedWhenRejected";
 
 export type FormattingNoteItem =
   | {
@@ -413,6 +422,11 @@ type BuildOptions = {
   /** Whether the caller chose the view of the source's tracked changes;
    *  the note says when nobody did. */
   trackedChangesStated?: boolean;
+  /** The source read with its tracked changes rejected, for a manifest
+   *  that keeps them: it tells the targets whose number depends on the
+   *  view. Without it no citation of such a manifest becomes a field
+   *  whose target a kept change could renumber. */
+  rejectedView?: DocxBlockManifest | undefined;
   /** The languages of the document and of the template, when the caller
    *  knows them. */
   languages?: PlanLanguages;
@@ -437,6 +451,10 @@ type BuiltPlan = {
 type Context = {
   blocks: readonly DocxBlock[];
   blockById: ReadonlyMap<string, DocxBlock>;
+  /** For a manifest that keeps its tracked changes: the number each
+   *  paragraph shows with them rejected, by block id; a paragraph that is
+   *  not there then has none. Null for any other manifest. */
+  rejectedNumbers: ReadonlyMap<string, string> | null;
   /** The table a cell paragraph sits in. */
   tableOf: ReadonlyMap<string, string>;
   topLevel: readonly DocxBlock[];
@@ -1902,6 +1920,36 @@ const touchesChange = (
     (revision) => revision.start <= end && revision.end >= start,
   ) === true;
 
+/** The numbers of a manifest that keeps its tracked changes, as they are
+ *  with the changes rejected; null for a manifest that keeps none. */
+const rejectedNumbersOf = (
+  manifest: DocxBlockManifest,
+  rejectedView: DocxBlockManifest | undefined,
+): ReadonlyMap<string, string> | null =>
+  manifest.trackedChangesKept === undefined
+    ? null
+    : numbersWhenRejected(manifest.blocks, rejectedView?.blocks ?? NO_BLOCKS);
+
+/**
+ * Whether a field to `targetBlockId` would show another number with the
+ * kept tracked changes rejected than the citation prints: the target's
+ * number differs there, or the target is not there, or the two readings
+ * could not be held against each other.
+ */
+const renumberedWhenRejected = (
+  { rejectedNumbers, blockById }: Context,
+  targetBlockId: string,
+): boolean => {
+  if (rejectedNumbers === null) {
+    return false;
+  }
+  const target = blockById.get(targetBlockId);
+  return (
+    target === undefined ||
+    rejectedNumbers.get(targetBlockId) !== numberShown(target)
+  );
+};
+
 /** Whether the paragraph's own mark is one somebody inserted. */
 const endsInInsertedMark = (block: DocxBlock | undefined): boolean =>
   block?.revisions?.some(
@@ -2284,6 +2332,7 @@ const buildBody = (context: Context, placed: Placed, breaks: boolean): Body => {
 type HeaderField = "addressee" | "date" | "reference";
 
 const NO_SLOTS: HeaderFill["slots"] = [];
+const NO_BLOCKS: readonly DocxBlock[] = [];
 const NO_LINES: readonly string[] = [];
 
 type HeaderFill = {
@@ -2831,6 +2880,9 @@ const markReferences = ({
     if (touchesChange(blockById.get(reference.blockId), from, end)) {
       return "trackedChange";
     }
+    if (renumberedWhenRejected(context, targetBlockId)) {
+      return "renumberedWhenRejected";
+    }
     return claim(reference.blockId, from, end)
       ? {
           blockId: reference.blockId,
@@ -3168,6 +3220,7 @@ export const buildTemplatePlan = ({
   exclusions = NO_EXCLUSIONS,
   sourceHighlightColors,
   trackedChangesStated = false,
+  rejectedView,
   languages,
 }: BuildOptions): BuiltPlan => {
   const { blocks } = manifest;
@@ -3201,6 +3254,7 @@ export const buildTemplatePlan = ({
     stylelessRoles: new Map(),
     items: [],
     headerFill: null,
+    rejectedNumbers: rejectedNumbersOf(manifest, rejectedView),
   };
   takeHeaderLines(context);
 

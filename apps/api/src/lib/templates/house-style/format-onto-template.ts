@@ -298,16 +298,37 @@ const leftOf = ({
  * The manifest a document is formatted from. One that tracks changes is
  * read again as the caller asks: in one view, or with the changes kept.
  * When nobody chooses, every change is accepted.
+ *
+ * A reading that keeps the changes comes with the document as it reads
+ * with them rejected: a citation becomes a field only where its target
+ * shows the same number in both.
  */
 const readView = async (
   engine: TemplatePlanEngine,
   source: Uint8Array,
   asRead: DocxBlockManifest,
   view: TrackedChangesChoice | undefined,
-): Promise<Result<DocxBlockManifest, TemplateEngineError>> =>
-  asRead.trackedChanges > 0
-    ? await engine.analyze(source, { trackedChanges: view ?? "accept" })
-    : Result.ok(asRead);
+): Promise<
+  Result<
+    { manifest: DocxBlockManifest; rejectedView?: DocxBlockManifest },
+    TemplateEngineError
+  >
+> => {
+  if (asRead.trackedChanges === 0) {
+    return Result.ok({ manifest: asRead });
+  }
+  const viewed = await engine.analyze(source, {
+    trackedChanges: view ?? "accept",
+  });
+  if (viewed.isErr() || viewed.value.trackedChangesKept === undefined) {
+    return viewed.map((manifest) => ({ manifest }));
+  }
+  const rejected = await engine.analyze(source, { trackedChanges: "reject" });
+  return rejected.map((rejectedView) => ({
+    manifest: viewed.value,
+    rejectedView,
+  }));
+};
 
 /**
  * Formats `source` onto `template`. Returns the output with the plan that
@@ -349,7 +370,7 @@ export const formatOntoTemplate = async ({
   if (viewed.isErr()) {
     return Result.err(viewed.error);
   }
-  const manifest = viewed.value;
+  const { manifest, rejectedView } = viewed.value;
   const profile = confirmed ?? inferTemplateProfile(inspected.value);
   const issues = validateTemplateProfile(profile, inspected.value).filter(
     ({ severity }) => severity === "error",
@@ -420,6 +441,7 @@ export const formatOntoTemplate = async ({
       exclusions,
       sourceHighlightColors: highlighted.value,
       trackedChangesStated: trackedChanges !== undefined,
+      rejectedView,
       ...(languages === undefined ? {} : { languages }),
     });
     if (built.labelsNotKept.length > 0) {

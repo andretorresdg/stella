@@ -73,7 +73,7 @@ export type DocxBlock = {
 /** A tracked change inside a paragraph. An insertion spans the text it
  *  added; a deletion takes no place in the text read with the changes
  *  accepted, so its `start` and `end` are the one offset it was made at. */
-export type DocxBlockRevision = {
+type DocxBlockRevision = {
   kind: "insertion" | "deletion";
   start: number;
   end: number;

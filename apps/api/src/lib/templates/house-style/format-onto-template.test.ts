@@ -297,20 +297,18 @@ describe("formatOntoTemplate", () => {
       return {
         ...engine,
         analyze: async (_docx, options) => {
-          views.push(options?.trackedChanges);
-          return await Promise.resolve(
-            Result.ok(
-              options?.trackedChanges === undefined
-                ? { ...manifest, trackedChanges: 5, revisions: tracked }
-                : {
-                    ...manifest,
-                    trackedChangesResolved: {
-                      view: options.trackedChanges,
-                      ...tracked,
-                    },
-                  },
-            ),
-          );
+          const view = options?.trackedChanges;
+          views.push(view);
+          const asRead: DocxBlockManifest = {
+            ...manifest,
+            trackedChanges: 5,
+            revisions: tracked,
+          };
+          const viewed: DocxBlockManifest =
+            view === undefined || view === "keep"
+              ? asRead
+              : { ...manifest, trackedChangesResolved: { view, ...tracked } };
+          return await Promise.resolve(Result.ok(viewed));
         },
       };
     };
@@ -353,12 +351,17 @@ describe("formatOntoTemplate", () => {
           ...keeping,
           analyze: async (_docx, options) => {
             views.push(options?.trackedChanges);
+            const withKept: DocxBlockManifest = {
+              ...manifest,
+              trackedChangesKept: tracked,
+            };
+            const viewed: DocxBlockManifest = {
+              ...manifest,
+              trackedChanges: 5,
+              revisions: tracked,
+            };
             return await Promise.resolve(
-              Result.ok(
-                options?.trackedChanges === "keep"
-                  ? { ...manifest, trackedChangesKept: tracked }
-                  : { ...manifest, trackedChanges: 5, revisions: tracked },
-              ),
+              Result.ok(options?.trackedChanges === "keep" ? withKept : viewed),
             );
           },
         },
